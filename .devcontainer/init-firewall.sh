@@ -59,6 +59,14 @@ ALLOWED_DOMAINS_WIDE=(
   # api.vercel.com            # Vercel REST API (read by MCP server + some plugin commands)
 )
 
+# Raw IPs/CIDRs to allow that don't resolve via DNS (e.g. a fixed API endpoint
+# or a self-hosted service reached by address). Added to the ipset verbatim,
+# with no `dig` step. Leave empty if you don't need any.
+ALLOWED_IPS=(
+  # 203.0.113.10
+  # 198.51.100.0/24
+)
+
 # --- Wait for eth0 to attach ----------------------------------------------
 # Docker can start the container's command BEFORE the network namespace's
 # veth pair is fully set up — especially on Docker Desktop for Mac, and
@@ -164,6 +172,13 @@ for domain in "${ALLOWED_DOMAINS_WIDE[@]:-}"; do
     ipset add allowed-domains "$cidr" 2>/dev/null || true
   done
   log "allowed $domain (with /24 prefix)"
+done
+
+# Raw IP/CIDR entries (no DNS resolution needed).
+for ip in "${ALLOWED_IPS[@]:-}"; do
+  [ -z "$ip" ] && continue
+  ipset add allowed-domains "$ip" 2>/dev/null || true
+  log "allowed $ip (raw)"
 done
 
 iptables -A OUTPUT -m set --match-set allowed-domains dst -j ACCEPT

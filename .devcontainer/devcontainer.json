@@ -34,11 +34,15 @@
 		"ghcr.io/devcontainer-config/features/dot-config:4": {}
 	},
 
-	// Install Claude Code on first create. Append your project's install step
-	// after `&&` — for example:
-	//   "npm install && npm install -g @anthropic-ai/claude-code"
-	//   "pip install -r requirements.txt && npm install -g @anthropic-ai/claude-code"
-	"postCreateCommand": "npm install -g @anthropic-ai/claude-code"
+	// Claude Code, gh, Bun and the OpenSSH client are already baked into the
+	// image (see Dockerfile), so they're on PATH regardless of how the container
+	// is launched. This hook is only for installing your PROJECT's dependencies.
+	// Set it to your stack's install step, e.g.:
+	//   "npm ci"
+	//   "pip install -r requirements.txt"
+	// Tooling/compose env (GH_TOKEN, git identity, deploy-key path, HOST_GID)
+	// lives in .devcontainer/.env — copy .env.example → .env and fill it in.
+	"postCreateCommand": "echo 'container ready — set postCreateCommand to your project install step (e.g. npm ci)'"
 
 	// To auto-start a dev server on every container start, uncomment and adapt.
 	// Backgrounded with nohup so it doesn't block VS Code's connection.

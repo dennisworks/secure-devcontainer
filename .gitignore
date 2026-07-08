@@ -1,2 +1,5 @@
 .DS_Store
 *.local
+
+# Local tooling/compose env — keep .env.example tracked.
+.devcontainer/.env

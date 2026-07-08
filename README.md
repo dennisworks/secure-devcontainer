@@ -16,6 +16,8 @@ the agent goes off the rails.
 | Egress allowlist | iptables + ipset default-deny; programmed by root at PID 1, then NET_ADMIN is gone from the agent's user namespace | `init-firewall.sh` |
 | Pinned CLI | `DISABLE_AUTOUPDATER=1` so Claude Code can't silently self-update inside the sandbox | `Dockerfile` |
 | Persistent Claude login | Named volume `claude-config` survives rebuilds | `docker-compose.yml` |
+| Baked-in tooling | Claude Code, `gh`, Bun, OpenSSH client installed at build time as root — on PATH whether launched via VS Code or raw `docker compose` | `Dockerfile` |
+| Headless GitHub auth | `gh` reads `GH_TOKEN` from env (no browser flow); optional repo-scoped deploy key for `git push` | `.env` / `docker-compose.yml` |
 
 The firewall runs once at container start as root (PID 1, which holds
 `NET_ADMIN`) and then idles. The agent runs as `node`, which has neither
@@ -49,19 +51,29 @@ the source files.
 1. **Allowed egress** — `.devcontainer/init-firewall.sh`, `ALLOWED_DOMAINS`.
    The base set covers Claude + GitHub + npm. Uncomment / add entries for your
    language's package mirror (PyPI, crates.io, proxy.golang.org, …) and any
-   API hosts your project calls.
-2. **Post-create install** — `.devcontainer/devcontainer.json`,
-   `postCreateCommand`. Append your project's install step:
-   - Node: `"npm install && npm install -g @anthropic-ai/claude-code"`
-   - Python: `"pip install -r requirements.txt && npm install -g @anthropic-ai/claude-code"`
-3. **Auto-start dev server** — `.devcontainer/devcontainer.json`,
-   `postStartCommand`. Uncomment and point at your run command.
-4. **Sibling services** — `.devcontainer/docker-compose.yml`. Add `postgres`,
+   API hosts your project calls. For endpoints reached by fixed IP (no DNS),
+   add them to `ALLOWED_IPS`.
+2. **Project dependencies** — `.devcontainer/devcontainer.json`,
+   `postCreateCommand`. The tools (Claude Code, `gh`, Bun, ssh) are already in
+   the image — set this to your stack's install step only, e.g. `"npm ci"` or
+   `"pip install -r requirements.txt"`.
+3. **Git identity + GitHub auth** — copy `.devcontainer/.env.example` →
+   `.devcontainer/.env`, set `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL` and
+   `GH_TOKEN`, then uncomment `env_file: .env` in `docker-compose.yml`.
+4. **Git push over SSH** *(optional)* — generate a repo-scoped deploy key
+   (`ssh-keygen -t ed25519 -f ~/.ssh/agent-deploy-key -N ''`), add the `.pub`
+   as a **write** deploy key on the repo (with `main` branch-protected), set
+   `HOST_AGENT_KEY` in `.env`, and uncomment the deploy-key volume mount +
+   the self-starting `command` block in `docker-compose.yml`.
+5. **Auto-start dev server** — either the `postStartCommand` in
+   `devcontainer.json` (VS Code path) or the commented self-starting `command`
+   block in `docker-compose.yml` (raw `docker compose` path).
+6. **Sibling services** — `.devcontainer/docker-compose.yml`. Add `postgres`,
    `mongo`, `redis`, etc. as additional services and reference them via
    `depends_on`. Sibling services on the compose network are reachable without
    adding them to the firewall allowlist (the Docker subnet is already
    allowed).
-5. **Ports** — `.devcontainer/docker-compose.yml`, `ports:` block. Uncomment
+7. **Ports** — `.devcontainer/docker-compose.yml`, `ports:` block. Uncomment
    to expose your dev server to the host.
 
 ## Verifying the sandbox
@@ -75,6 +87,12 @@ id                                # uid=1000(node) gid=1000(node)
 curl -m 3 https://example.com     # should: time out (not on allowlist)
 curl -m 5 https://api.github.com  # should: 200 OK (on allowlist)
 iptables -L 2>&1                  # should: "Permission denied" (no NET_ADMIN)
+
+# Baked-in tooling on PATH
+claude --version
+gh --version
+bun --version
+ssh -V
 ```
 
 ## Notes
@@ -109,7 +127,8 @@ section is a map to find the right comment block.
     affected files on the host.
 - **`su: cannot set groups: Operation not permitted`** when you extend the
   entrypoint with `su node -c '...'` to drop privileges before launching a
-  dev server. Uncomment the `- SETGID` / `- SETUID` lines in `cap_add` —
+  dev server (as the commented self-starting `command` block does). Uncomment
+  the `- SETGID` / `- SETUID` lines in `cap_add` —
   those caps are needed for `su` to call `setgroups()`/`setuid()` even from
   root under `cap_drop: ALL`. They're held by PID 1 only and don't leak to
   the agent.

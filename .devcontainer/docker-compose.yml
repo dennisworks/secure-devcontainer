@@ -50,6 +50,15 @@ services:
     # group_add:
     #   - "${HOST_GID:-20}"
 
+    # Compose-/tooling-level env for the sandbox (NOT your app's runtime secrets).
+    # Copy .devcontainer/.env.example → .devcontainer/.env (gitignored) and fill in:
+    #   GH_TOKEN            headless `gh` auth (see Dockerfile)
+    #   GIT_AUTHOR_NAME/EMAIL   commit identity (applied in the `command` below)
+    #   HOST_GID            supplementary gid for group-writable bind-mount files
+    #   HOST_AGENT_KEY      host path to the git-push deploy key (mounted below)
+    # env_file:
+    #   - .env
+
     volumes:
       # Mount ONLY the host project (workspace root, parent of .devcontainer/)
       # at /workspaces. With path-resolution base = this file's own dir, `..`
@@ -61,6 +70,13 @@ services:
       # `claude login` once. Pre-created node-owned in the Dockerfile so this
       # volume inits writable.
       - claude-config:/home/node/.claude
+      # Optional: mount a dedicated, repo-scoped deploy key (read-only) to enable
+      # `git push` over SSH. The `command` block below copies it into node's
+      # ~/.ssh at 0600 and points git at it via core.sshCommand. Prefer a WRITE
+      # deploy key scoped to the one repo (branch-protect `main`, and note deploy
+      # keys can't merge PRs or hit the GitHub API) over forwarding your own SSH
+      # agent — it bounds what a runaway agent can do. Set HOST_AGENT_KEY in .env.
+      # - ${HOST_AGENT_KEY:-${HOME}/.ssh/agent-deploy-key}:/run/agent-key:ro
       # Optional: isolate generated/installed directories from the host bind
       # mount with named volumes. Why you'd want this:
       #   (a) prevents wrong-platform binaries from a host `npm install`
@@ -85,6 +101,38 @@ services:
     # script errors, so you can always attach to debug. VS Code attaches over
     # Docker's exec channel, which the firewall does not affect.
     command: ["/bin/sh", "-c", "/usr/local/bin/init-firewall.sh || echo '[init-firewall] FAILED'; exec sleep infinity"]
+
+    # --- Self-starting variant (raw `docker compose`, no VS Code) --------------
+    # Replace the one-line `command` above with the block below to make the
+    # container set up git auth and auto-start a dev server on `docker compose up`
+    # — handy for a headless agent that isn't driven through VS Code lifecycle
+    # hooks. REQUIRES: uncomment `- SETGID`/`- SETUID` in cap_add (needed by the
+    # `su node -c` drops), the `env_file: .env` block, the deploy-key volume, and
+    # the `ports:` block. Adapt `npm ci`/`npm run dev` to your stack.
+    # command:
+    #   - /bin/sh
+    #   - -c
+    #   - |
+    #     /usr/local/bin/init-firewall.sh || echo '[init-firewall] FAILED'
+    #     # Git push auth via the read-only-mounted, repo-scoped deploy key. Copy
+    #     # it into node's ~/.ssh at 0600 and point git at it. Skipped if unmounted.
+    #     if [ -f /run/agent-key ]; then
+    #       su node -c '
+    #         mkdir -p ~/.ssh && chmod 700 ~/.ssh
+    #         cp /run/agent-key ~/.ssh/agent-key && chmod 600 ~/.ssh/agent-key
+    #         git config --global core.sshCommand "ssh -i ~/.ssh/agent-key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+    #       ' || echo "[git-auth] deploy-key setup failed"
+    #     fi
+    #     # Commit author identity from .env (best-effort; ~/.gitconfig isn't
+    #     # persisted, so re-applied each start).
+    #     su node -c '
+    #       [ -n "$$GIT_AUTHOR_NAME" ]  && git config --global user.name  "$$GIT_AUTHOR_NAME"
+    #       [ -n "$$GIT_AUTHOR_EMAIL" ] && git config --global user.email "$$GIT_AUTHOR_EMAIL"
+    #     ' || true
+    #     # Install deps into the node_modules volume on first start, then run dev.
+    #     # `npm ci` (not install) never rewrites the host-owned lockfile.
+    #     su node -c 'cd /workspaces && nohup sh -c "[ -f node_modules/.package-lock.json ] || npm ci; npm run dev" > /tmp/dev.log 2>&1 &'
+    #     exec sleep infinity
 
     # To pull in additional services (DB, cache, etc.), add them below and
     # reference them as depends_on. Example:

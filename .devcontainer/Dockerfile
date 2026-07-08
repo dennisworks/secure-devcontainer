@@ -14,8 +14,8 @@
 FROM node:22-bookworm-slim AS devcontainer
 
 # Base tooling the Features and the egress firewall expect.
-# openssl is here because Prisma's query engine needs it at runtime; safe to
-# leave in for non-Prisma projects (small footprint).
+# openssl is a small, generically-useful dependency (many toolchains — e.g.
+# Prisma's query engine — need it at runtime); safe to leave in.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
@@ -36,13 +36,62 @@ RUN apt-get update \
 COPY init-firewall.sh /usr/local/bin/init-firewall.sh
 RUN chmod +x /usr/local/bin/init-firewall.sh
 
-# Claude Code itself is installed at create-time via postCreateCommand in
-# devcontainer.json. Here we pre-create the node user's config dir so the
-# persisted `claude-config` volume initializes owned by node — at runtime all
-# caps are dropped, so a startup chown cannot run.
-# Also pin the CLI (no self-update inside the sandbox).
+# Pre-create the node user's config dir so the persisted `claude-config` volume
+# (see docker-compose.yml) initializes owned by node — at runtime all caps are
+# dropped, so a startup chown can't run. Pin the CLI (no self-update in the sandbox).
 ENV DISABLE_AUTOUPDATER=1
 RUN mkdir -p /home/node/.claude && chown -R node:node /home/node/.claude
+
+# Install Claude Code at build time, as root. Doing it here (rather than in
+# devcontainer.json's postCreateCommand) is deliberate: postCreateCommand runs as
+# the non-root `node` user, which cannot write to the root-owned global prefix
+# (/usr/local/lib/node_modules), so `npm install -g` there fails and the CLI never
+# lands on PATH. Baking it into the image puts `claude` on PATH for all users and
+# survives rebuilds — and, unlike devcontainer.json `features`/lifecycle hooks, it
+# is present even when the container is launched via raw `docker compose`.
+RUN npm install -g @anthropic-ai/claude-code
+
+# Install Bun. Required by some Claude Code plugins and by Bun-native projects.
+# BUN_INSTALL=/usr/local puts the binary on PATH for the non-root `node` user with
+# no shell-rc fiddling. `unzip` is what bun's installer uses to expand its tarball.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends unzip \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl -fsSL https://bun.sh/install | BUN_INSTALL=/usr/local bash \
+    && bun --version
+
+# GitHub CLI — baked in here rather than delegated to the `github-cli` Dev
+# Container Feature, because a container launched via raw `docker compose` ignores
+# devcontainer.json `features`. Installed from GitHub's official apt repo so `gh`
+# lands on PATH for all users and survives rebuilds. Auth is headless: `gh`
+# auto-reads GH_TOKEN from the environment (inject it via the app service's
+# `env_file: .env` — see docker-compose.yml), so no interactive `gh auth login`
+# is needed — which matters because an agent here can't complete a browser flow.
+RUN mkdir -p -m 755 /etc/apt/keyrings \
+    && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+        -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \
+    && chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+        > /etc/apt/sources.list.d/github-cli.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends gh \
+    && rm -rf /var/lib/apt/lists/* \
+    && gh --version
+
+# OpenSSH client — so native `git push` works over an SSH remote
+# (git@github.com:…). No private key is baked into the image. To enable pushes,
+# mount a repo-scoped deploy key read-only and point git at it — see the
+# commented deploy-key volume + `command` block in docker-compose.yml. The egress
+# firewall already allows GitHub's SSH IP ranges and its ACCEPT rule isn't
+# port-restricted, so port 22 to GitHub is reachable. `accept-new` auto-trusts
+# GitHub's host key on first connect so non-interactive pushes don't block on a
+# host-verification prompt.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssh-client \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /etc/ssh/ssh_config.d \
+    && printf 'Host github.com\n    StrictHostKeyChecking accept-new\n' \
+        > /etc/ssh/ssh_config.d/github.conf
 
 WORKDIR /workspaces
 
