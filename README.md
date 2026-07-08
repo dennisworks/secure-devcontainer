@@ -121,7 +121,11 @@ section is a map to find the right comment block.
   - Move write-heavy generated dirs (`node_modules`, `.next`, `.venv`,
     `target`) into named volumes — see the commented `workspaces-node-modules`
     example. Cleanest, and also avoids wrong-platform binaries from a host
-    install contaminating the container.
+    install contaminating the container. **The Dockerfile must `mkdir -p` each
+    such path** so the volume initializes node-owned (already done for
+    `node_modules`); a fresh named volume mounted at a path missing from the
+    image inits root-owned and `npm ci` will `EACCES` — and `cap_drop: ALL`
+    blocks fixing it at runtime.
   - For the `package.json` / lockfiles you must write through the bind mount,
     uncomment the `group_add: ["${HOST_GID:-20}"]` block and `chmod g+w` the
     affected files on the host.

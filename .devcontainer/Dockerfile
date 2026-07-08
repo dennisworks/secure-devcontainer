@@ -95,13 +95,14 @@ RUN apt-get update \
 
 WORKDIR /workspaces
 
-# Pre-chown the workspace root so any named volumes you mount underneath
-# /workspaces (e.g. /workspaces/node_modules, /.next, /generated — see the
-# commented patterns in .devcontainer/docker-compose.yml) initialize as
-# node-owned. Without this, Docker creates a new named volume with the image
-# directory's ownership — `/workspaces` is root-owned by default (WORKDIR
-# inherits from root), so volumes init root-owned and the non-root `node`
-# user can't write into them (EACCES on first `npm ci` / `pip install` /
-# etc.). At runtime `cap_drop: ALL` removes CHOWN, so this has to happen at
-# build time.
-RUN chown -R node:node /workspaces
+# Pre-create the named-volume mount points under /workspaces and chown the tree
+# to node. A fresh (empty) named volume initializes its ownership by copying the
+# image's directory AT THE MOUNT PATH — so the path MUST exist in the image and
+# be node-owned, or the volume inits root-owned and the non-root `node` user
+# can't write into it (EACCES on first `npm ci` / `pip install`). `cap_drop: ALL`
+# removes CHOWN, so this can't be fixed at runtime — it has to happen at build
+# time. Every named volume you mount under /workspaces in docker-compose.yml
+# needs a matching `mkdir -p` here. node_modules is pre-created for the commented
+# example; add /workspaces/.next, /generated, /target, /.venv, … as you enable them.
+RUN mkdir -p /workspaces/node_modules \
+    && chown -R node:node /workspaces

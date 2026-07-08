@@ -85,10 +85,13 @@ services:
       #       virtualized through Docker Desktop's file-sharing layer)
       #   (c) sidesteps EACCES on `npm ci`/`pip install` if your host's bind-
       #       mount uid mapping doesn't show files as node-owned
-      # The Dockerfile chowns /workspaces to node at build time so these
-      # volumes initialize node-owned on first mount. Mirror this pattern for
-      # any other write-heavy generated dirs (e.g. /workspaces/.next,
-      # /workspaces/generated, /workspaces/target, /workspaces/.venv).
+      # The Dockerfile pre-creates /workspaces/node_modules and chowns it to
+      # node so this volume initializes node-owned (a fresh named volume copies
+      # ownership from the image dir at the mount path; if that dir is missing it
+      # inits ROOT-owned and `npm ci` EACCESes — even under cap_drop: ALL, which
+      # blocks a runtime chown). For any OTHER dir you turn into a volume
+      # (/.next, /generated, /target, /.venv), add a matching `mkdir -p` in the
+      # Dockerfile too.
       # - workspaces-node-modules:/workspaces/node_modules
 
     # If your project's dev server needs to be reachable from the host, expose
