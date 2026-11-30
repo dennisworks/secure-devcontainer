@@ -26,7 +26,10 @@
 		},
 		"ghcr.io/devcontainers/features/node:2": {
 			"nodeGypDependencies": true,
-			"version": "lts",
+			// Pinned to the base image's major. "lts" floated to Node 26 (Oct 2026),
+			// whose arm64 binary needs libatomic.so.1 — absent from bookworm-slim —
+			// so the feature install failed with exit 127.
+			"version": "22",
 			"npmVersion": "latest",
 			"pnpmVersion": "latest",
 			"nvmVersion": "latest"
