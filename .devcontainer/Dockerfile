@@ -49,7 +49,12 @@ RUN mkdir -p /home/node/.claude && chown -R node:node /home/node/.claude
 # lands on PATH. Baking it into the image puts `claude` on PATH for all users and
 # survives rebuilds — and, unlike devcontainer.json `features`/lifecycle hooks, it
 # is present even when the container is launched via raw `docker compose`.
-RUN npm install -g @anthropic-ai/claude-code
+# Pinned on purpose: DISABLE_AUTOUPDATER stops in-container updates, and an
+# unversioned install gets cached by Docker, so a rebuild keeps the old CLI.
+# To update, change this version (`npm view @anthropic-ai/claude-code version`)
+# and Rebuild the container; only this layer and those after it rebuild.
+ARG CLAUDE_CODE_VERSION=2.1.336
+RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
 
 # Install Bun. Required by some Claude Code plugins and by Bun-native projects.
 # BUN_INSTALL=/usr/local puts the binary on PATH for the non-root `node` user with
