@@ -25,6 +25,36 @@ The firewall runs once at container start as root (PID 1, which holds
 Docker's exec channel, not over the network, so a locked-down firewall never
 prevents attaching.
 
+## How it fits together
+
+```mermaid
+flowchart LR
+  subgraph host["Host (Mac)"]
+    vscode["VS Code<br/>Reopen in Container"]
+    proj[("project dir<br/>(only this is mounted)")]
+  end
+
+  subgraph ctr["Dev container"]
+    pid1["PID 1 (root)<br/>init-firewall.sh → sleep"]
+    agent["node user (non-root, no sudo)<br/>Claude Code · gh · bun · project tools"]
+    vol[("claude-config volume<br/>login survives rebuilds")]
+  end
+
+  vscode -- "docker exec<br/>(not affected by firewall)" --> agent
+  proj -- "bind mount<br/>/workspaces/&lt;project&gt;" --> agent
+  vol --- agent
+  pid1 -. "programs iptables + ipset<br/>(NET_ADMIN only here)" .-> fw{"Egress firewall<br/>default deny"}
+  agent --> fw
+  fw -- "allowlisted domains / IPs" --> allowed["Anthropic API, GitHub,<br/>npm, your project's hosts"]
+  fw -. "everything else" .-x blocked["blocked"]
+```
+
+The container drops all Linux capabilities for the agent (`cap_drop: ALL`,
+`no-new-privileges`); only the root firewall setup at startup holds
+`NET_ADMIN`/`NET_RAW`. Inbound to a local dev server and VS Code's exec channel
+are unaffected; outbound is limited to `ALLOWED_DOMAINS` /
+`ALLOWED_DOMAINS_WIDE` / `ALLOWED_IPS` in `init-firewall.sh`.
+
 ## Use as a template
 
 ```sh
